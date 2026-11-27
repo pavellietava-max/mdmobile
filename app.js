@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const FILES = { export: '/export.json.enc', budgets: '/budgets.json.enc', inbox: '/inbox' };
 const CAT = new Set(['EXPENSE', 'INCOME']);
 const $ = (s, r = document) => r.querySelector(s);
@@ -188,7 +188,7 @@ function buildModel(raw) {
   });
   M.A = A;
   M.byId = new Map(A.map(a => [a.id, a]));
-  const T = raw.txns.map(r => ({ d: r[0], a: r[1], v: r[2], p: r[3] || '', m: r[4] || '', st: r[5] || '', chk: r[6] || '', sp: (r[7] || []).map(s => ({ a: s[0], v: s[1], p: s[2] || '' })), mid: r[8] || null }));
+  const T = raw.txns.map(r => ({ d: r[0], a: r[1], v: r[2], p: r[3] || '', m: r[4] || '', st: r[5] || '', chk: r[6] || '', sp: (r[7] || []).map(s => ({ a: s[0], v: s[1], p: s[2] || '' })), mid: r[8] || null, uuid: r[9] || null, tags: r[10] || [] }));
   T.forEach(t => {
     const cats = t.sp.filter(s => A[s.a] && A[s.a].isCat);
     t.kind = cats.length === 0 ? 'xfer' : (t.v < 0 ? 'exp' : 'inc');
@@ -196,6 +196,10 @@ function buildModel(raw) {
   T.sort((x, y) => y.d - x.d);
   M.T = T;
   M.mids = new Set(T.filter(t => t.mid).map(t => t.mid));
+  M.byUuid = new Map(T.filter(t => t.uuid).map(t => [t.uuid, t]));
+  M.canEdit = (raw.fmt || 1) >= 2;
+  const tagN = new Map(); T.forEach(t => t.tags.forEach(g => tagN.set(g, (tagN.get(g) || 0) + 1)));
+  M.tags = Array.from(tagN.keys()).sort((a, b) => tagN.get(b) - tagN.get(a) || a.localeCompare(b));
 
   // monthly income / spending and per-category spending, in base currency
   const spend = new Map(), income = new Map(), catSpend = new Map();
@@ -237,19 +241,38 @@ function buildModel(raw) {
   for (const t of T) { if (t.d <= d30) break; if (t.d > td) continue; const eff = [[t.a, t.v]].concat(t.sp.map(s => [s.a, s.v])); for (const [ai, v] of eff) { const a = A[ai]; if (a && !a.isCat) after30 += v * a.rate; } }
   M.nw30 = M.netWorth - after30;
 
-  // payees for autocomplete
-  const pay = new Map();
-  for (const t of T) { if (!t.p) continue; const k = t.p.trim(); const e = pay.get(k); if (e) e.n++; else pay.set(k, { n: 1, t }); }
-  M.payees = Array.from(pay.entries()).sort((a, b) => b[1].n - a[1].n).slice(0, 400);
-  M.payeeMap = pay;
+  // payees: autocomplete list + memory of the last category/account per payee and type
+  const pay = new Map(); M.payIdx = new Map(); M.payIdxRecent = [];
+  const td2 = today();
+  for (const t of T) {
+    if (!t.p || t.d > td2) continue;
+    const name = t.p.trim(), k = norm(name);
+    const e = pay.get(name); if (e) e.n++; else pay.set(name, { n: 1, t });
+    const rec = txnFormValues(t, A); if (!rec) continue;
+    rec.d = t.d; rec.name = name;
+    let h = M.payIdx.get(k); if (!h) M.payIdx.set(k, h = { latest: rec, byType: {} });
+    if (!h.byType[rec.type]) h.byType[rec.type] = rec;
+    if (M.payIdxRecent.length < 400) M.payIdxRecent.push(rec);
+  }
+  M.payees = Array.from(pay.entries()).sort((a, b) => b[1].n - a[1].n).slice(0, 600);
   return M;
 }
 const acctOf = i => S.M.A[i];
+// How a transaction maps onto the entry form: type, from-account, category/to-account
+function txnFormValues(t, A) {
+  const pa = A[t.a]; if (!pa) return null;
+  let s = t.sp[0];
+  if (t.sp.length > 1) { const cats = t.sp.filter(x => A[x.a] && A[x.a].isCat); s = (cats.length ? cats : t.sp).reduce((m, x) => Math.abs(x.v) > Math.abs(m.v) ? x : m); }
+  const tg = s && A[s.a]; if (!tg) return null;
+  if (pa.isCat || pa.type === 'SECURITY' || tg.type === 'SECURITY') return null;
+  if (tg.isCat) return { type: t.v < 0 ? 'expense' : 'income', account: pa.id, target: tg.id };
+  return t.v <= 0 ? { type: 'transfer', account: pa.id, target: tg.id } : { type: 'transfer', account: tg.id, target: pa.id };
+}
 function descendants(i) { const out = new Set([i]); const st = [i]; while (st.length) { const a = S.M.A[st.pop()]; for (const k of a.kids) if (!out.has(k)) { out.add(k); st.push(k); } } return out; }
 function txSearch(t) {
   if (t._s == null) {
     const A = S.M.A;
-    t._s = [t.p, t.m, t.chk, A[t.a] && A[t.a].label, ...t.sp.map(s => (A[s.a] ? A[s.a].label : '') + ' ' + s.p), Math.abs(t.v).toFixed(2), Math.abs(t.v).toFixed(2).replace('.', ',')].join(' ').toLowerCase();
+    t._s = norm([t.p, t.m, t.chk, ...t.tags, A[t.a] && A[t.a].label, ...t.sp.map(s => (A[s.a] ? A[s.a].label : '') + ' ' + s.p), Math.abs(t.v).toFixed(2), Math.abs(t.v).toFixed(2).replace('.', ',')].join(' '));
   }
   return t._s;
 }
@@ -262,7 +285,7 @@ function closeSheet(fromPop) { if (!$('#sheet').classList.contains('open')) retu
 window.addEventListener('popstate', () => closeSheet(true));
 $('#sheetBg').addEventListener('click', () => closeSheet());
 
-const TITLES = { home: 'Overview', txns: 'Activity', add: 'New entry', budgets: 'Budgets', invest: 'Investments', settings: 'Settings', lock: 'MD Mobile' };
+const TITLES = { home: 'Overview', txns: 'Activity', add: 'New entry', budgets: 'Budgets', reminders: 'Reminders', invest: 'Investments', settings: 'Settings', lock: 'MD Mobile' };
 function show(v) {
   S.view = v;
   $$('.view').forEach(e => e.classList.toggle('active', e.id === 'v-' + v));
@@ -272,7 +295,12 @@ function show(v) {
   render();
   window.scrollTo(0, 0);
 }
-$$('#tabs button').forEach(b => b.addEventListener('click', () => { if (!S.M && b.dataset.v !== 'settings') { show('settings'); return; } show(b.dataset.v); }));
+$$('#tabs button').forEach(b => b.addEventListener('click', () => {
+  if (!S.M && b.dataset.v !== 'settings') { show('settings'); return; }
+  if (b.dataset.v === 'add' && S.form && S.form.mode === 'edit') resetForm();
+  if (b.dataset.v === 'txns') S.f.back = null;
+  show(b.dataset.v);
+}));
 $('#settingsBtn').addEventListener('click', () => show('settings'));
 $('#refreshBtn').addEventListener('click', () => sync(true));
 
@@ -281,8 +309,10 @@ function render() {
   if (S.view === 'settings') return renderSettings();
   if (S.view === 'lock') return;
   if (!S.M) return;
-  ({ home: renderHome, txns: renderTxns, add: renderAdd, budgets: renderBudgets, invest: renderInvest })[S.view]();
+  updateRemBadge();
+  ({ home: renderHome, txns: renderTxns, add: renderAdd, budgets: renderBudgets, reminders: renderReminders, invest: renderInvest })[S.view]();
 }
+function updateRemBadge() { const n = S.raw ? remOccurrences().filter(o => o.over).length : 0; const b = $('#remBadge'); b.hidden = !n; b.textContent = n > 99 ? '99+' : n; }
 function updateSyncInfo() {
   const el = $('#syncInfo');
   if (S.demo) el.innerHTML = 'Demo data';
@@ -366,8 +396,9 @@ function renderHome() {
 
   const groups = [['BANK', 'Bank'], ['CREDIT_CARD', 'Credit cards'], ['INVESTMENT', 'Investments'], ['ASSET', 'Assets'], ['LIABILITY', 'Liabilities'], ['LOAN', 'Loans']];
   let acctHtml = '';
+  const chosen = homeAccts();
   for (const [type, label] of groups) {
-    const list = M.A.filter(a => a.type === type && !(a.inactive && Math.abs(a.bal || 0) < 0.005));
+    const list = M.A.filter(a => a.type === type && (chosen ? chosen.has(a.id) : !(a.inactive && Math.abs(a.bal || 0) < 0.005)));
     if (!list.length) continue;
     const val = a => a.type === 'INVESTMENT' ? a.kids.reduce((s, k) => s + (M.A[k].balBase || 0), a.balBase || 0) : (a.balBase || 0);
     const tot = list.reduce((s, a) => s + val(a), 0);
@@ -397,12 +428,33 @@ function renderHome() {
       <div id="isChart"></div>
       <details><summary>Show as table</summary><table class="data tnum"><tr><th>Month</th><th>Income</th><th>Spending</th><th>Saved</th></tr>${months.map((m, i) => `<tr><td>${esc(ymLabel(m, true))}</td><td>${esc(money(inc[i]))}</td><td>${esc(money(sp[i]))}</td><td>${esc(money(inc[i] - sp[i]))}</td></tr>`).reverse().join('')}</table></details>
     </div>
-    <div class="card"><h2>Accounts</h2>${acctHtml || '<div class="empty">No accounts</div>'}</div>`;
+    <div class="card"><div class="card-h"><h2>Accounts</h2><button class="link" id="chooseAccts">${chosen ? 'Choose (' + chosen.size + ')' : 'Choose accounts'}</button></div>${acctHtml || '<div class="empty">No accounts selected — tap “Choose”.</div>'}</div>`;
+  $('#chooseAccts').addEventListener('click', chooseAccountsSheet);
+  const ov = remOccurrences().filter(o => o.over);
+  if (ov.length) { const b = document.createElement('div'); b.className = 'warnbox'; b.style.cursor = 'pointer'; b.innerHTML = `<b>${ov.length} overdue reminder${ov.length > 1 ? 's' : ''}</b> — tap to see them in Reminders`; b.onclick = () => show('reminders'); el.prepend(b); }
 
   lineChart($('#nwChart'), { title: 'Net worth', labels: M.nwHistory.months.map(m => ymLabel(m)), tipLabels: M.nwHistory.months.map((m, i) => i === M.nwHistory.months.length - 1 ? 'Today' : 'End of ' + ymLabel(m, true)), series: [{ name: 'Net worth', color: 'var(--s1)', values: M.nwHistory.values }], area: true, height: 150 });
   lineChart($('#isChart'), { title: 'Income and spending', labels: months.map(m => ymLabel(m)), tipLabels: months.map(m => ymLabel(m, true)), series: [{ name: 'Income', color: 'var(--s1)', values: inc }, { name: 'Spending', color: 'var(--s2)', values: sp }], zero: true, endLabels: true, height: 180 });
-  $$('#catBars .b[data-k]').forEach(b => b.addEventListener('click', () => { Object.assign(S.f, { cat: b.dataset.k, acct: '', period: 'm0', q: '', type: '' }); show('txns'); }));
-  $$('#v-home .acct').forEach(b => b.addEventListener('click', () => { Object.assign(S.f, { acct: b.dataset.a, cat: '', period: 'd90', q: '', type: '' }); show('txns'); }));
+  $$('#catBars .b[data-k]').forEach(b => b.addEventListener('click', () => { Object.assign(S.f, { cat: b.dataset.k, acct: '', period: 'm0', q: '', type: '', back: { view: 'home', label: 'Overview' } }); show('txns'); }));
+  $$('#v-home .acct').forEach(b => b.addEventListener('click', () => { Object.assign(S.f, { acct: b.dataset.a, cat: '', period: 'd90', q: '', type: '', back: { view: 'home', label: 'Overview' } }); show('txns'); }));
+}
+
+function homeAccts() { const l = LS.get('homeAccts'); return Array.isArray(l) ? new Set(l) : null; }
+function chooseAccountsSheet() {
+  const M = S.M, chosen = homeAccts();
+  const groups = [['BANK', 'Bank'], ['CREDIT_CARD', 'Credit cards'], ['INVESTMENT', 'Investments'], ['ASSET', 'Assets'], ['LIABILITY', 'Liabilities'], ['LOAN', 'Loans']];
+  let html = '<h2 style="margin:0 0 4px">Accounts on Overview</h2><p class="note" style="margin-top:0">Pick the accounts whose balances you want to see. Net worth still counts every account.</p><div class="row" style="gap:8px;margin-bottom:6px"><button class="btn ghost small" id="caAll">All</button><button class="btn ghost small" id="caNone">None</button><button class="btn ghost small" id="caActive">Active only</button></div>';
+  for (const [type, label] of groups) {
+    const list = M.A.filter(a => a.type === type); if (!list.length) continue;
+    html += `<div class="group-h"><span>${label}</span></div>` + list.map(a => `<label class="acct" style="cursor:pointer"><input type="checkbox" data-id="${esc(a.id)}" ${chosen ? (chosen.has(a.id) ? 'checked' : '') : (!(a.inactive && Math.abs(a.bal || 0) < 0.005) ? 'checked' : '')} style="width:20px;height:20px"><span class="n">${esc(a.name)}${a.inactive ? ' <span class="badge">inactive</span>' : ''}</span><span class="a tnum" style="font-weight:500;color:var(--ink-2)">${esc(money(a.bal || 0, a.cur))}</span></label>`).join('');
+  }
+  html += '<button class="btn" id="caSave" style="margin-top:12px">Save</button>';
+  openSheet(html);
+  const boxes = () => $$('#sheetBody input[data-id]');
+  $('#caAll').onclick = () => boxes().forEach(b => b.checked = true);
+  $('#caNone').onclick = () => boxes().forEach(b => b.checked = false);
+  $('#caActive').onclick = () => boxes().forEach(b => { const a = M.byId.get(b.dataset.id); b.checked = !(a.inactive || Math.abs(a.bal || 0) < 0.005); });
+  $('#caSave').onclick = () => { LS.set('homeAccts', boxes().filter(b => b.checked).map(b => b.dataset.id)); closeSheet(); renderHome(); toast('Saved'); };
 }
 
 /* ------------------------------------------------------------ Activity */
@@ -428,7 +480,7 @@ function fillFilterSelects() {
 function filterTx() {
   const f = S.f, M = S.M, [d0, d1] = periodRange(f.period);
   const aSet = f.acct !== '' ? descendants(+f.acct) : null, cSet = f.cat !== '' ? descendants(+f.cat) : null;
-  const q = f.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const q = norm(f.q).split(/\s+/).filter(Boolean);
   const mn = parseAmt(f.min), mx = parseAmt(f.max);
   const out = [];
   for (const t of M.T) {
@@ -448,13 +500,14 @@ function filterTx() {
   }
   return out;
 }
-function txRowHtml(t, amt, cur, cls, extra) {
+function txRowHtml(t, amt, cur, cls, extra, pend) {
   const M = S.M;
   let cat;
   if (t.sp.length === 1) { const a = M.A[t.sp[0].a]; cat = a ? (a.isCat ? a.label : (t.v < 0 ? 'To ' : 'From ') + a.name) : ''; }
   else cat = 'Split · ' + t.sp.length;
-  const sub = S.f.acct === '' ? cat + ' · ' + M.A[t.a].name : cat;
-  return `<div class="tx ${cls}" data-t="${extra != null ? extra : ''}"><div class="main"><div class="p">${esc(t.p || '(no payee)')}${t.st === 'R' ? '' : ''}</div><div class="c">${esc(sub)}</div></div><div class="amt tnum ${amt > 0 ? 'pos' : ''}">${esc(money(amt, cur, { sign: amt > 0 }))}</div></div>`;
+  const sub = (S.f.acct === '' ? cat + ' · ' + M.A[t.a].name : cat) + (t.tags.length ? ' · #' + t.tags.join(' #') : '');
+  const p = pend && t.uuid && pend.get(t.uuid);
+  return `<div class="tx ${cls}" data-t="${extra != null ? extra : ''}"><div class="main"><div class="p">${esc(t.p || '(no payee)')}${p ? ` <span class="badge ${p.status === 'failed' ? 'fail' : ''}">${p.op === 'delete' ? 'Delete' : 'Edit'} ${p.status === 'failed' ? 'failed' : 'pending'}</span>` : ''}</div><div class="c">${esc(sub)}</div></div><div class="amt tnum ${amt > 0 ? 'pos' : ''}">${esc(money(amt, cur, { sign: amt > 0 }))}</div></div>`;
 }
 function renderTxns() {
   if (!$('#fAcct').options.length) fillFilterSelects();
@@ -468,7 +521,11 @@ function renderTxns() {
   for (const r of res) { const v = r.amt * ((S.raw.currencies[r.cur] || {}).toBase || 1); if (v > 0) inflow += v; else outflow += v; }
   $('#txSummary').innerHTML = `<span><b>${res.length.toLocaleString()}</b> transactions</span><span>In <b class="tnum pos">${esc(money(inflow))}</b></span><span>Out <b class="tnum">${esc(money(-outflow))}</b></span>`;
   // phone entries not yet in Moneydance
-  const pend = pendingWithStatus().filter(p => p.status !== 'imported');
+  const pend = pendingWithStatus().filter(p => p.status !== 'imported' && p.op === 'add');
+  const pendOps = pendingOpsByUuid();
+  const bb = $('#txBack');
+  bb.hidden = !f.back;
+  if (f.back) { bb.innerHTML = `<button class="link" id="txBackBtn">‹ Back to ${esc(f.back.label)}</button><span style="color:var(--muted)">${esc(f.back.what || '')}</span>`; $('#txBackBtn').onclick = () => { const v = f.back.view; f.back = null; show(v); }; }
   let html = '';
   if (pend.length && !f.q && f.acct === '' && f.cat === '') {
     html += `<div class="day-h"><span>From this phone — not in Moneydance yet</span></div>` + pend.map((p, i) => {
@@ -482,7 +539,7 @@ function renderTxns() {
   for (let i = 0; i < lim; i++) {
     const r = res[i]; const first = r.t.d !== lastD; const last = i === lim - 1 || res[i + 1].t.d !== r.t.d;
     if (first) { let dayTot = 0; for (let j = i; j < res.length && res[j].t.d === r.t.d; j++) dayTot += res[j].amt; html += `<div class="day-h"><span>${esc(dayLabel(r.t.d))}</span><span class="tnum" style="font-weight:500">${esc(money(dayTot, r.cur, { sign: dayTot > 0 }))}</span></div>`; }
-    html += txRowHtml(r.t, r.amt, r.cur, (first ? 'first ' : '') + (last ? 'last' : ''), i);
+    html += txRowHtml(r.t, r.amt, r.cur, (first ? 'first ' : '') + (last ? 'last' : ''), i, pendOps);
     lastD = r.t.d;
   }
   if (!res.length) html += '<div class="empty">No transactions match these filters.</div>';
@@ -492,25 +549,43 @@ function renderTxns() {
   $$('#txList .tx[data-p]').forEach(e => e.addEventListener('click', () => pendingDetail(e.dataset.p)));
   const mb = $('#moreTx'); if (mb) mb.addEventListener('click', () => { f.limit += 300; renderTxns(); });
 }
+function txEditPrefill(t) {
+  const M = S.M, A = M.A, fv = txnFormValues(t, A);
+  const single = t.sp.length === 1 && !!fv && M.byId.get(fv.account).cur === M.byId.get(fv.target).cur;
+  const base = fv || { type: t.v < 0 ? 'expense' : 'income', account: A[t.a].id, target: '' };
+  return Object.assign({}, base, {
+    edit: true, uuid: t.uuid, orig: { d: t.d, v: t.v, p: t.p }, headerOnly: !single, reconciled: t.st === 'R',
+    display: (t.p || '(no payee)') + ' · ' + dayLabel(t.d), splitLabel: t.sp.length > 1 ? 'Split · ' + t.sp.length + ' categories' : null,
+    amount: Math.abs(t.v), payee: t.p, memo: t.m, tags: t.tags.slice(), date: t.d,
+  });
+}
 function txDetail(t) {
   const M = S.M, a = M.A[t.a];
   const st = { R: 'Reconciled', C: 'Cleared', '': 'Uncleared' }[t.st] || t.st;
+  const pend = t.uuid && pendingOpsByUuid().get(t.uuid);
+  const canEdit = !!(M.canEdit && t.uuid);
   openSheet(`<div class="hero-label">${esc(dayLabel(t.d))}</div><div class="hero tnum ${t.v > 0 ? 'pos' : ''}" style="font-size:28px">${esc(money(t.v, a.cur, { sign: t.v > 0 }))}</div>
     <div style="font-size:17px;font-weight:600;margin-bottom:8px">${esc(t.p || '(no payee)')}</div>
+    ${pend ? `<div class="warnbox">${pend.op === 'delete' ? 'A delete' : 'A change'} from this phone is ${pend.status === 'failed' ? 'failed: ' + esc(pend.msg) : 'waiting for the PC'}.</div>` : ''}
     <div class="kv"><span>Account</span><span>${esc(a.label)}</span></div>
     ${t.sp.map(s => { const c = M.A[s.a]; return `<div class="kv"><span>${esc(c ? (c.isCat ? c.label : 'Transfer · ' + c.label) : '?')}${s.p ? `<br><small style="color:var(--muted)">${esc(s.p)}</small>` : ''}</span><span class="tnum">${esc(c && c.type === 'SECURITY' ? num(s.v) + ' shares' : money(-s.v, c && c.cur))}</span></div>`; }).join('')}
+    ${t.tags.length ? `<div class="kv"><span>Tags</span><span class="tagline">${t.tags.map(g => `<span class="tchip">${esc(g)}</span>`).join('')}</span></div>` : ''}
     ${t.m ? `<div class="kv"><span>Memo</span><span>${esc(t.m)}</span></div>` : ''}
     ${t.chk ? `<div class="kv"><span>Check #</span><span>${esc(t.chk)}</span></div>` : ''}
     <div class="kv"><span>Status</span><span>${esc(st)}</span></div>
     ${t.mid ? '<div class="kv"><span>Source</span><span>Entered on phone</span></div>' : ''}
-    <div class="row" style="margin-top:14px;gap:8px"><button class="btn ghost" id="dupTx">Enter again</button><button class="btn ghost" id="payeeTx">All from this payee</button></div>`);
+    ${canEdit ? '<button class="btn" id="editTx" style="margin-top:14px">Edit transaction</button>' : `<p class="note">To edit transactions from the phone, update the bridge script on your PC to version 1.1.</p>`}
+    <div class="row" style="margin-top:8px;gap:8px"><button class="btn ghost" id="dupTx">Enter again</button><button class="btn ghost" id="payeeTx">All from this payee</button></div>`);
+  const ed = $('#editTx');
+  if (ed) ed.addEventListener('click', () => { closeSheet(); S.addPrefill = txEditPrefill(t); show('add'); });
   $('#dupTx').addEventListener('click', () => {
-    if (t.sp.length !== 1) { toast('Split transactions can’t be copied yet'); return; }
-    const tg = M.A[t.sp[0].a]; closeSheet();
-    S.addPrefill = { type: tg.isCat ? (tg.type === 'INCOME' ? 'income' : 'expense') : 'transfer', amount: Math.abs(t.v), payee: t.p, account: a.id, target: tg.id, memo: t.m };
+    const fv = txnFormValues(t, M.A);
+    if (!fv || t.sp.length !== 1) { toast('Split and investment transactions can’t be copied yet'); return; }
+    closeSheet();
+    S.addPrefill = Object.assign({}, fv, { amount: Math.abs(t.v), payee: t.p, memo: t.m, tags: t.tags.slice() });
     show('add');
   });
-  $('#payeeTx').addEventListener('click', () => { closeSheet(); Object.assign(S.f, { q: t.p, acct: '', cat: '', period: 'all', type: '' }); show('txns'); });
+  $('#payeeTx').addEventListener('click', () => { closeSheet(); Object.assign(S.f, { q: t.p, acct: '', cat: '', period: 'all', type: '', back: null }); show('txns'); });
 }
 (function bindFilters() {
   let qt;
@@ -520,21 +595,28 @@ function txDetail(t) {
   ['fFrom', 'fTo'].forEach((id, i) => $('#' + id).addEventListener('change', e => { S.f[i ? 'to' : 'from'] = e.target.value; S.f.period = 'custom'; renderTxns(); }));
   ['fMin', 'fMax'].forEach((id, i) => $('#' + id).addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.f[i ? 'max' : 'min'] = e.target.value; renderTxns(); }, 300); }));
   $('#fMore').addEventListener('click', () => $('#moreBox').classList.toggle('open'));
-  $('#fReset').addEventListener('click', () => { Object.assign(S.f, { q: '', period: 'm0', acct: '', cat: '', type: '', min: '', max: '', status: '', from: '', to: '', limit: 150 }); renderTxns(); });
+  $('#fReset').addEventListener('click', () => { Object.assign(S.f, { q: '', period: 'm0', acct: '', cat: '', type: '', min: '', max: '', status: '', from: '', to: '', limit: 150, back: null }); renderTxns(); });
 })();
 
-/* ------------------------------------------------------------ Add entry + phone queue */
+/* ------------------------------------------------------------ Add / edit entry + phone queue */
 function pendingList() { return LS.get('pending', []); }
 function savePending(l) { LS.set('pending', l); }
+const OP_LABEL = { add: '', edit: 'Edit: ', delete: 'Delete: ' };
 function pendingWithStatus() {
   const log = new Map(((S.raw && S.raw.log) || []).map(r => [r.id, r]));
   return pendingList().map(p => {
+    const op = (p.entry && p.entry.op) || 'add';
     let status = p.state === 'queued' ? 'queued' : 'sent', label = p.state === 'queued' ? 'Not uploaded yet' : 'Waiting for PC', msg = '';
     if (S.demo && p.state === 'queued') { label = 'Demo — not sent'; }
-    if (S.M && S.M.mids.has(p.id)) { status = 'imported'; label = 'In Moneydance'; }
-    else if (log.has(p.id)) { const r = log.get(p.id); if (r.status === 'failed') { status = 'failed'; label = 'Failed'; msg = r.msg; } else { status = 'imported'; label = 'In Moneydance'; } }
-    return Object.assign({}, p, { status, label, msg });
+    if (op === 'add' && S.M && S.M.mids.has(p.id)) { status = 'imported'; label = 'In Moneydance'; }
+    else if (log.has(p.id)) { const r = log.get(p.id); if (r.status === 'failed') { status = 'failed'; label = 'Failed'; msg = r.msg; } else { status = 'imported'; label = op === 'add' ? 'In Moneydance' : op === 'edit' ? 'Changed in Moneydance' : 'Deleted in Moneydance'; } }
+    return Object.assign({}, p, { op, status, label, msg });
   }).sort((a, b) => b.created - a.created);
+}
+function pendingOpsByUuid() {
+  const m = new Map();
+  for (const p of pendingWithStatus()) if (p.op !== 'add' && p.status !== 'imported' && p.entry.uuid && !m.has(p.entry.uuid)) m.set(p.entry.uuid, p);
+  return m;
 }
 async function flushQueue() {
   if (S.demo || !Dbx.connected() || !S.pass || !navigator.onLine) return 0;
@@ -553,75 +635,230 @@ function prunePending() {
   savePending(pendingList().filter(p => !(st.get(p.id) === 'imported' && p.created < cut)));
 }
 function acctOptions(list, sel) { return list.map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.isCat ? ' '.repeat(a.depth) + a.name : a.name)}</option>`).join(''); }
+
+/* --- type-to-search category / account picker */
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function pickerItems() {
+  const M = S.M, t = S.addType;
+  const cur = $('#aTarget').value;
+  if (t === 'transfer') return M.A.filter(a => !a.isCat && a.type !== 'SECURITY' && (!a.inactive || a.id === cur)).map(a => ({ a, grp: 'Accounts' }));
+  const main = t === 'income' ? 'INCOME' : 'EXPENSE';
+  const cats = M.A.filter(a => a.isCat && (!a.inactive || a.id === cur)).sort((x, y) => (x.type === main ? 0 : 1) - (y.type === main ? 0 : 1) || x.full.localeCompare(y.full));
+  return cats.map(a => ({ a, grp: a.type === 'INCOME' ? 'Income categories' : 'Spending categories' }));
+}
+function recentTargets() {
+  const M = S.M, t = S.addType, out = [], seen = new Set();
+  for (const r of M.payIdxRecent) { if (r.type !== t || seen.has(r.target)) continue; seen.add(r.target); const a = M.byId.get(r.target); if (a && !a.inactive) out.push(a); if (out.length >= 6) break; }
+  return out;
+}
+function renderPickList(q) {
+  const list = $('#aTargetList'), nq = norm(q), sel = $('#aTarget').value;
+  const words = nq.split(/\s+/).filter(Boolean);
+  let html = '', n = 0;
+  const opt = a => `<div class="opt ${a.id === sel ? 'sel' : ''}" data-id="${esc(a.id)}">${esc(a.name)}${a.depth ? `<small>${esc(a.label.split(' › ').slice(0, -1).join(' › '))}</small>` : ''}</div>`;
+  if (!words.length) {
+    const rec = recentTargets();
+    if (rec.length) html += `<div class="grp">Recently used</div>` + rec.map(opt).join('');
+  }
+  let grp = null;
+  const items = pickerItems().filter(({ a }) => { const h = norm(a.full); return words.every(w => h.includes(w)); });
+  if (words.length) items.sort((x, y) => (norm(x.a.name).startsWith(words[0]) ? 0 : 1) - (norm(y.a.name).startsWith(words[0]) ? 0 : 1));
+  for (const it of items) {
+    if (n >= 80) break;
+    if (!words.length && it.grp !== grp) { html += `<div class="grp">${esc(it.grp)}</div>`; grp = it.grp; }
+    html += opt(it.a); n++;
+  }
+  if (!items.length) html += `<div class="opt" style="color:var(--muted);cursor:default">No match for “${esc(q)}”</div>`;
+  list.innerHTML = html;
+  list.classList.add('open');
+  S.pickFirst = items.length ? items[0].a.id : null;
+}
+function setTarget(id, auto) {
+  const a = id ? S.M.byId.get(id) : null;
+  $('#aTarget').value = a ? a.id : '';
+  $('#aTargetQ').value = a ? a.label : '';
+  S.autoTarget = !!auto;
+  $('#aTargetList').classList.remove('open');
+}
+(function bindPicker() {
+  const q = $('#aTargetQ'), list = $('#aTargetList');
+  q.addEventListener('focus', () => { if (!S.M || q.disabled) return; q.select(); renderPickList(''); });
+  q.addEventListener('input', () => renderPickList(q.value));
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (S.pickFirst) { setTarget(S.pickFirst); q.blur(); } } if (e.key === 'Escape') q.blur(); });
+  q.addEventListener('blur', () => setTimeout(() => { list.classList.remove('open'); if (q.disabled) return; const a = S.M && S.M.byId.get($('#aTarget').value); q.value = a ? a.label : ''; }, 180));
+  list.addEventListener('pointerdown', e => { const o = e.target.closest('.opt[data-id]'); if (!o) return; e.preventDefault(); setTarget(o.dataset.id); q.blur(); $('#aMsg').textContent = ''; });
+  $('#aTargetClear').addEventListener('click', () => { if (q.disabled) return; setTarget(''); q.focus(); });
+})();
+
+/* --- tags */
+function renderTags() {
+  $('#aTagChips').innerHTML = S.tags.map((t, i) => `<span class="tchip">${esc(t)}<button type="button" data-i="${i}" aria-label="Remove tag">×</button></span>`).join('');
+}
+function addTag(v) {
+  v = String(v || '').replace(/,/g, ' ').trim(); if (!v) return;
+  const known = S.M && S.M.tags.find(t => norm(t) === norm(v)); if (known) v = known;
+  if (!S.tags.some(t => norm(t) === norm(v))) S.tags.push(v);
+  renderTags();
+}
+(function bindTags() {
+  const inp = $('#aTagIn');
+  inp.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ',') && inp.value.trim()) { e.preventDefault(); addTag(inp.value); inp.value = ''; }
+    else if (e.key === 'Backspace' && !inp.value && S.tags.length) { S.tags.pop(); renderTags(); }
+  });
+  inp.addEventListener('input', e => {
+    if (inp.value.includes(',')) { inp.value.split(',').slice(0, -1).forEach(addTag); inp.value = inp.value.split(',').pop(); }
+    else if ((!e.inputType || e.inputType === 'insertReplacementText') && S.M && S.M.tags.includes(inp.value)) { addTag(inp.value); inp.value = ''; } // picked from suggestions
+  });
+  inp.addEventListener('blur', () => { if (inp.value.trim()) { addTag(inp.value); inp.value = ''; } });
+  $('#aTagChips').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) { S.tags.splice(+b.dataset.i, 1); renderTags(); } });
+  $('#aTagBox').addEventListener('click', e => { if (e.target.id === 'aTagBox') inp.focus(); });
+})();
+
+/* --- payee memory: same category/account as the last entry for this payee */
+function payeeRecord(name, type) {
+  const M = S.M, k = norm(name); if (!k) return null;
+  let best = null;
+  // phone entries not yet in Moneydance are the most recent knowledge
+  for (const p of pendingWithStatus()) {
+    const e = p.entry; if (p.op !== 'add' || p.status === 'imported' || norm(e.payee) !== k) continue;
+    if (type && e.type !== type) continue;
+    best = { type: e.type, account: e.account, target: e.target, d: e.date, name: e.payee, src: 'phone' }; break;
+  }
+  const hit = M.payIdx.get(k);
+  if (hit) { const r = type ? hit.byType[type] : hit.latest; if (r && (!best || r.d > best.d)) best = r; }
+  return best;
+}
+function applyPayee(force) {
+  if (!S.M || S.form.mode !== 'add') return;
+  const name = $('#aPayee').value;
+  if (!force && norm(name) === S.lastPayeeKey) return;
+  S.lastPayeeKey = norm(name);
+  const rec = payeeRecord(name, S.addType) || payeeRecord(name, null);
+  if (!rec) { if (S.autoTarget) setTarget(''); $('#aMsg').textContent = ''; return; }
+  if (rec.type !== S.addType) setType(rec.type, true);
+  setTarget(rec.target, true);
+  if (rec.account && S.M.byId.get(rec.account)) $('#aAcct').value = rec.account;
+  $('#aMsg').textContent = `Filled in from your last “${rec.name}” entry (${dayLabel(rec.d)})`;
+}
+let payeeTimer;
+$('#aPayee').addEventListener('input', () => { clearTimeout(payeeTimer); const v = $('#aPayee').value; if (S.M && S.M.payIdx.has(norm(v))) applyPayee(); else payeeTimer = setTimeout(() => applyPayee(), 700); });
+$('#aPayee').addEventListener('change', () => applyPayee());
+
+/* --- form */
+function setType(t, keepTarget) {
+  S.addType = t;
+  $$('#addType button').forEach(x => x.classList.toggle('on', x.dataset.t === t));
+  $('#aAcctLbl').textContent = t === 'income' ? 'To account' : 'From account';
+  $('#aTargetLbl').textContent = t === 'transfer' ? 'To account' : 'Category';
+  $('#aTargetQ').placeholder = t === 'transfer' ? 'Type to search accounts…' : 'Type to search categories…';
+  if (!keepTarget) {
+    const cur = S.M && S.M.byId.get($('#aTarget').value);
+    if (cur && (t === 'transfer') === cur.isCat) setTarget('');
+  }
+}
+$$('#addType button').forEach(b => b.addEventListener('click', () => {
+  if (b.disabled) return;
+  setType(b.dataset.t);
+  if (S.form.mode === 'add' && $('#aPayee').value.trim()) { const rec = payeeRecord($('#aPayee').value, b.dataset.t); if (rec) { setTarget(rec.target, true); if (rec.account) $('#aAcct').value = rec.account; } }
+}));
+function resetForm() {
+  S.form = { mode: 'add' }; S.tags = []; S.lastPayeeKey = null; S.autoTarget = false;
+  $('#aAmount').value = ''; $('#aPayee').value = ''; $('#aMemo').value = ''; $('#aTagIn').value = ''; $('#aMsg').textContent = '';
+  $('#aDate').value = intToIso(today()); setTarget('');
+}
 function renderAdd() {
-  const M = S.M, t = S.addType, pre = S.addPrefill; S.addPrefill = null;
-  if (pre) S.addType = pre.type;
-  $$('#addType button').forEach(b => b.classList.toggle('on', b.dataset.t === S.addType));
-  const real = M.A.filter(a => !a.isCat && !['SECURITY', 'ASSET'].includes(a.type) && !a.inactive);
-  const lastAcct = (pre && pre.account) || $('#aAcct').value || LS.get('lastAcct') || (real[0] && real[0].id);
-  $('#aAcct').innerHTML = acctOptions(real, lastAcct);
-  fillTargets((pre && pre.target) || $('#aTarget').value);
-  $('#aAcctLbl').textContent = S.addType === 'income' ? 'To account' : 'From account';
-  $('#aTargetLbl').textContent = S.addType === 'transfer' ? 'To account' : 'Category';
-  if (!$('#aDate').value) $('#aDate').value = intToIso(today());
-  if (pre) { $('#aAmount').value = String(pre.amount); $('#aPayee').value = pre.payee || ''; $('#aMemo').value = pre.memo || ''; $('#aDate').value = intToIso(today()); }
+  const M = S.M, pre = S.addPrefill; S.addPrefill = null;
+  if (!S.form) resetForm();
+  if (pre) {
+    resetForm();
+    if (pre.edit) S.form = { mode: 'edit', uuid: pre.uuid, orig: pre.orig, headerOnly: !!pre.headerOnly, reconciled: !!pre.reconciled, display: pre.display, splitLabel: pre.splitLabel };
+    setType(pre.type, true);
+    $('#aAmount').value = pre.amount != null ? String(pre.amount) : '';
+    $('#aPayee').value = pre.payee || ''; $('#aMemo').value = pre.memo || '';
+    $('#aDate').value = intToIso(pre.date || today());
+    S.tags = (pre.tags || []).slice(); S.lastPayeeKey = norm(pre.payee);
+  }
+  const ed = S.form.mode === 'edit', ho = ed && S.form.headerOnly;
+  const curAcct = pre && pre.account;
+  const real = M.A.filter(a => !a.isCat && !['SECURITY', 'ASSET'].includes(a.type) && (!a.inactive || a.id === curAcct));
+  const lastAcct = curAcct || $('#aAcct').value || LS.get('lastAcct') || (real[0] && real[0].id);
+  $('#aAcct').innerHTML = acctOptions(real.some(a => a.id === lastAcct) || !curAcct ? real : real.concat([M.byId.get(curAcct)].filter(Boolean)), lastAcct);
+  if (pre) setTarget(pre.target || '', !!pre.autoTarget);
+  setType(S.addType, true);
+  $('#editBar').hidden = !ed; $('#aDelete').hidden = !ed; $('#aDelete').textContent = 'Delete transaction'; delete $('#aDelete').dataset.sure;
+  $('#editTitle').textContent = ed ? 'Editing: ' + (S.form.display || 'transaction') : '';
+  $('#title').textContent = ed ? 'Edit transaction' : 'New entry';
+  $('#aSave').textContent = ed ? 'Save changes' : 'Save';
+  [$('#aAmount'), $('#aTargetQ'), $('#aAcct'), $('#aTargetClear'), ...$$('#addType button')].forEach(x => { x.disabled = ho; });
+  if (ho && S.form.splitLabel) $('#aTargetQ').value = S.form.splitLabel;
+  const note = $('#aEditNote');
+  note.hidden = !ed || !(ho || S.form.reconciled);
+  note.textContent = ho ? 'This is a split or investment transaction: here you can change the date, payee, tags and memo. Change amounts and categories in Moneydance.' : S.form.reconciled ? 'This transaction is reconciled in Moneydance. Changing the amount or account will affect that reconciliation.' : '';
   $('#payeeList').innerHTML = M.payees.map(([p]) => `<option value="${esc(p)}">`).join('');
+  $('#tagList').innerHTML = M.tags.map(t => `<option value="${esc(t)}">`).join('');
+  renderTags();
   renderPending();
 }
-function fillTargets(sel) {
-  const M = S.M, t = S.addType;
-  let list;
-  if (t === 'transfer') list = M.A.filter(a => !a.isCat && a.type !== 'SECURITY' && !a.inactive);
-  else list = M.A.filter(a => a.type === (t === 'income' ? 'INCOME' : 'EXPENSE') && !a.inactive).sort((a, b) => a.full.localeCompare(b.full));
-  $('#aTarget').innerHTML = (t === 'transfer' ? '' : '<option value="">Choose a category…</option>') + acctOptions(list, sel);
+$('#editCancel').addEventListener('click', () => { resetForm(); renderAdd(); show('txns'); });
+async function queueEntry(entry, okMsg) {
+  const list = pendingList(); list.push({ id: entry.id, entry, state: 'queued', created: Date.now() }); savePending(list);
+  const n = await flushQueue().catch(() => 0);
+  toast(S.demo ? 'Saved (demo — nothing is sent)' : n ? okMsg : 'Saved on this phone — will upload when online');
 }
-$$('#addType button').forEach(b => b.addEventListener('click', () => { S.addType = b.dataset.t; $$('#addType button').forEach(x => x.classList.toggle('on', x === b)); fillTargets(); $('#aAcctLbl').textContent = S.addType === 'income' ? 'To account' : 'From account'; $('#aTargetLbl').textContent = S.addType === 'transfer' ? 'To account' : 'Category'; }));
-$('#aPayee').addEventListener('change', e => {
-  if (!S.M) return; const hit = S.M.payeeMap.get(e.target.value.trim()); if (!hit) return;
-  const t = hit.t; if (t.sp.length !== 1) return; const tg = S.M.A[t.sp[0].a];
-  const kind = tg.isCat ? (tg.type === 'INCOME' ? 'income' : 'expense') : 'transfer';
-  if (kind !== S.addType) { S.addType = kind; $$('#addType button').forEach(x => x.classList.toggle('on', x.dataset.t === kind)); }
-  fillTargets(tg.id); $('#aAcct').value = S.M.A[t.a].id;
-  $('#aAcctLbl').textContent = S.addType === 'income' ? 'To account' : 'From account'; $('#aTargetLbl').textContent = S.addType === 'transfer' ? 'To account' : 'Category';
-  $('#aMsg').textContent = 'Filled in from your last “' + t.p + '” entry';
-});
 $('#addForm').addEventListener('submit', async ev => {
   ev.preventDefault();
+  const tagIn = $('#aTagIn'); if (tagIn.value.trim()) { addTag(tagIn.value); tagIn.value = ''; }
+  const ed = S.form.mode === 'edit', ho = ed && S.form.headerOnly;
   const amount = parseAmt($('#aAmount').value), account = $('#aAcct').value, target = $('#aTarget').value, date = isoToInt($('#aDate').value);
   const msg = $('#aMsg');
-  if (!(amount > 0)) { msg.textContent = 'Enter an amount above zero.'; $('#aAmount').focus(); return; }
-  if (!target) { msg.textContent = 'Choose a category.'; return; }
-  if (account === target) { msg.textContent = 'Pick two different accounts.'; return; }
-  const a = S.M.byId.get(account), tg = S.M.byId.get(target);
-  if (a && tg && a.cur !== tg.cur) { msg.textContent = 'Both sides must use the same currency.'; return; }
+  if (!ho) {
+    if (!(amount > 0)) { msg.textContent = 'Enter an amount above zero.'; $('#aAmount').focus(); return; }
+    if (!target) { msg.textContent = S.addType === 'transfer' ? 'Choose the account to transfer to.' : 'Choose a category.'; $('#aTargetQ').focus(); return; }
+    if (account === target) { msg.textContent = 'Pick two different accounts.'; return; }
+    const a = S.M.byId.get(account), tg = S.M.byId.get(target);
+    if (a && tg && a.cur !== tg.cur) { msg.textContent = 'Both sides must use the same currency.'; return; }
+  }
   if (!date) { msg.textContent = 'Choose a date.'; return; }
-  const entry = { id: crypto.randomUUID(), v: 1, type: S.addType, date, account, target, amount: Math.round(amount * 100) / 100, payee: $('#aPayee').value.trim(), memo: $('#aMemo').value.trim(), created: new Date().toISOString() };
-  const list = pendingList(); list.push({ id: entry.id, entry, state: 'queued', created: Date.now() }); savePending(list);
-  LS.set('lastAcct', account);
-  $('#aAmount').value = ''; $('#aPayee').value = ''; $('#aMemo').value = ''; msg.textContent = '';
-  const n = await flushQueue().catch(() => 0);
-  toast(S.demo ? 'Saved (demo — nothing is sent)' : n ? 'Sent — it will appear in Moneydance on the next bridge run' : 'Saved on this phone — will upload when online');
+  let payee = $('#aPayee').value.trim(); const known = S.M.payIdx.get(norm(payee)); if (known && !ed) payee = known.latest.name;
+  const entry = { id: crypto.randomUUID(), v: 1, op: ed ? 'edit' : 'add', type: S.addType, date, account, target, amount: Math.round((amount || 0) * 100) / 100, payee, memo: $('#aMemo').value.trim(), tags: S.tags.slice(), created: new Date().toISOString() };
+  if (ed) Object.assign(entry, { uuid: S.form.uuid, orig: S.form.orig, headerOnly: ho, display: S.form.display });
+  if (!ed) LS.set('lastAcct', account);
+  resetForm(); renderAdd();
+  await queueEntry(entry, ed ? 'Change sent — Moneydance applies it on the next bridge run' : 'Sent — it will appear in Moneydance on the next bridge run');
   renderPending();
+  if (ed) show('txns');
+});
+$('#aDelete').addEventListener('click', async () => {
+  const b = $('#aDelete');
+  if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to delete it in Moneydance'; return; }
+  const f = S.form;
+  const entry = { id: crypto.randomUUID(), v: 1, op: 'delete', uuid: f.uuid, orig: f.orig, type: S.addType, date: isoToInt($('#aDate').value), account: $('#aAcct').value, target: $('#aTarget').value, amount: parseAmt($('#aAmount').value) || Math.abs(f.orig.v), payee: f.orig.p, display: f.display, created: new Date().toISOString() };
+  resetForm(); renderAdd();
+  await queueEntry(entry, 'Delete sent — Moneydance removes it on the next bridge run');
+  show('txns');
 });
 function renderPending() {
   const l = pendingWithStatus().slice(0, 30);
   $('#pendingList').innerHTML = l.length ? l.map(p => { const e = p.entry, a = S.M.byId.get(e.account), tg = S.M.byId.get(e.target); const amt = e.type === 'income' ? e.amount : -e.amount;
-    return `<div class="acct" data-p="${esc(p.id)}"><div class="n">${esc(e.payee || '(no payee)')} <span class="badge ${p.status === 'failed' ? 'fail' : p.status === 'imported' ? 'ok' : ''}">${p.status === 'imported' ? '✓ ' : p.status === 'failed' ? '✕ ' : ''}${esc(p.label)}</span><div style="font-size:12.5px;color:var(--muted)">${esc((tg ? tg.label : '?') + ' · ' + dayLabel(e.date))}</div></div><div class="a tnum ${amt > 0 ? 'pos' : ''}">${esc(money(amt, a && a.cur, { sign: amt > 0 }))}</div></div>`; }).join('') : '<div class="empty" style="padding:14px">Nothing entered on this phone yet.</div>';
+    return `<div class="acct" data-p="${esc(p.id)}"><div class="n">${esc(OP_LABEL[p.op] + (e.payee || '(no payee)'))} <span class="badge ${p.status === 'failed' ? 'fail' : p.status === 'imported' ? 'ok' : ''}">${p.status === 'imported' ? '✓ ' : p.status === 'failed' ? '✕ ' : ''}${esc(p.label)}</span><div style="font-size:12.5px;color:var(--muted)">${esc((tg ? tg.label : '') + (tg ? ' · ' : '') + dayLabel(e.date))}</div></div><div class="a tnum ${amt > 0 ? 'pos' : ''}">${p.op === 'edit' && e.headerOnly ? '' : esc(money(amt, a && a.cur, { sign: amt > 0 }))}</div></div>`; }).join('') : '<div class="empty" style="padding:14px">Nothing entered on this phone yet.</div>';
   $$('#pendingList .acct').forEach(e => e.addEventListener('click', () => pendingDetail(e.dataset.p)));
 }
 function pendingDetail(id) {
   const p = pendingWithStatus().find(x => x.id === id); if (!p) return;
   const e = p.entry, a = S.M.byId.get(e.account), tg = S.M.byId.get(e.target);
-  openSheet(`<div class="hero-label">${esc(dayLabel(e.date))} · entered on this phone</div><div class="hero tnum" style="font-size:28px">${esc(money(e.type === 'income' ? e.amount : -e.amount, a && a.cur))}</div>
-    <div style="font-size:17px;font-weight:600;margin-bottom:8px">${esc(e.payee || '(no payee)')}</div>
-    <div class="kv"><span>${e.type === 'transfer' ? 'To account' : 'Category'}</span><span>${esc(tg ? tg.label : '?')}</span></div>
-    <div class="kv"><span>${e.type === 'income' ? 'To account' : 'From account'}</span><span>${esc(a ? a.label : '?')}</span></div>
+  const what = { add: 'new entry', edit: 'change to an existing transaction', delete: 'delete request' }[p.op];
+  openSheet(`<div class="hero-label">${esc(dayLabel(e.date))} · ${esc(what)} from this phone</div>${p.op === 'edit' && e.headerOnly ? '' : `<div class="hero tnum" style="font-size:28px">${esc(money(e.type === 'income' ? e.amount : -e.amount, a && a.cur))}</div>`}
+    <div style="font-size:17px;font-weight:600;margin-bottom:8px">${esc(OP_LABEL[p.op] + (e.payee || '(no payee)'))}</div>
+    ${tg ? `<div class="kv"><span>${e.type === 'transfer' ? 'To account' : 'Category'}</span><span>${esc(tg.label)}</span></div>` : ''}
+    ${a ? `<div class="kv"><span>${e.type === 'income' ? 'To account' : 'From account'}</span><span>${esc(a.label)}</span></div>` : ''}
+    ${e.tags && e.tags.length ? `<div class="kv"><span>Tags</span><span class="tagline">${e.tags.map(t => `<span class="tchip">${esc(t)}</span>`).join('')}</span></div>` : ''}
     ${e.memo ? `<div class="kv"><span>Memo</span><span>${esc(e.memo)}</span></div>` : ''}
     <div class="kv"><span>Status</span><span>${esc(p.label)}${p.msg ? '<br><small style="color:var(--critical)">' + esc(p.msg) + '</small>' : ''}</span></div>
-    ${p.status === 'imported' ? '' : `<p class="note">${p.status === 'failed' ? 'Moneydance couldn’t add this entry. Edit it and send it again.' : p.status === 'sent' ? 'Uploaded. Moneydance adds it the next time the bridge script runs on your PC. To change it now, edit it in Moneydance after it arrives.' : 'Still on this phone only. It uploads automatically when you’re online.'}</p>`}
-    <div class="row" style="gap:8px;margin-top:10px">${p.status === 'failed' || p.status === 'queued' ? '<button class="btn ghost" id="pEdit">Edit</button>' : ''}${p.status !== 'sent' ? '<button class="btn ghost" id="pDel">Remove from list</button>' : ''}</div>`);
+    ${p.status === 'imported' ? '' : `<p class="note">${p.status === 'failed' ? 'Moneydance couldn’t apply this. ' + (p.op === 'add' ? 'Edit it and send it again.' : 'Refresh, then open the transaction and try again.') : p.status === 'sent' ? 'Uploaded. Moneydance applies it the next time the bridge script runs on your PC.' : 'Still on this phone only. It uploads automatically when you’re online.'}</p>`}
+    <div class="row" style="gap:8px;margin-top:10px">${p.op === 'add' && (p.status === 'failed' || p.status === 'queued') ? '<button class="btn ghost" id="pEdit">Edit</button>' : ''}${p.status !== 'sent' ? '<button class="btn ghost" id="pDel">Remove from list</button>' : ''}</div>`);
   const ed = $('#pEdit'), dl = $('#pDel');
-  if (ed) ed.addEventListener('click', () => { savePending(pendingList().filter(x => x.id !== id)); closeSheet(); S.addPrefill = { type: e.type, amount: e.amount, payee: e.payee, account: e.account, target: e.target, memo: e.memo }; show('add'); });
+  if (ed) ed.addEventListener('click', () => { savePending(pendingList().filter(x => x.id !== id)); closeSheet(); S.addPrefill = { type: e.type, amount: e.amount, payee: e.payee, account: e.account, target: e.target, memo: e.memo, tags: e.tags, date: e.date }; show('add'); });
   if (dl) dl.addEventListener('click', () => { savePending(pendingList().filter(x => x.id !== id)); closeSheet(); render(); });
 }
 
@@ -650,20 +887,26 @@ function renderBudgets() {
     const ratio = r.budget ? r.spent / r.budget : 0;
     const over = r.spent > r.budget + 0.004, warn = !over && frac < 1 && ratio > frac * 1.1 && ratio > 0.25;
     const left = r.budget - r.spent;
-    return `<div class="bud"><div class="top-l"><span>${esc(r.c.label)}</span><span class="tnum"><b>${esc(money(r.spent))}</b> <span style="color:var(--muted)">/ ${esc(money(r.budget))}</span></span></div>
+    return `<div class="bud tap" data-c="${r.c.i}"><div class="top-l"><span>${esc(r.c.label)} <span style="color:var(--muted)">›</span></span><span class="tnum"><b>${esc(money(r.spent))}</b> <span style="color:var(--muted)">/ ${esc(money(r.budget))}</span></span></div>
       <div class="meter ${over ? 'over' : warn ? 'warn' : ''}"><div class="f" style="width:${Math.min(100, Math.max(0, ratio) * 100)}%"></div>${frac > 0 && frac < 1 ? `<div class="pace" style="left:${frac * 100}%"></div>` : ''}</div>
       <div class="meta"><span>${over ? `<span class="status over">▲ Over by ${esc(money(-left))}</span>` : warn ? `<span class="status warn">⚠ Ahead of pace</span>` : esc(money(left)) + ' left'}</span><span>${esc(pct(Math.max(0, ratio)))}</span></div></div>`;
   };
   el.innerHTML = `<div class="month-nav"><button class="icon-btn" id="bPrev" aria-label="Previous month">‹</button><b>${esc(ymLabel(m, true))}</b><button class="icon-btn" id="bNext" aria-label="Next month" ${m >= cm ? 'disabled style="opacity:.3"' : ''}>›</button></div>
     ${rows.length ? `<div class="card"><div class="hero-label">Spent of budget</div><div class="hero tnum">${esc(money(ts))} <span style="font-size:18px;color:var(--muted);font-weight:500">/ ${esc(money(tb))}</span></div>
       <div class="meter ${ts > tb ? 'over' : ''}" style="height:12px"><div class="f" style="width:${Math.min(100, tb ? ts / tb * 100 : 0)}%"></div>${frac > 0 && frac < 1 ? `<div class="pace" style="left:${frac * 100}%"></div>` : ''}</div>
-      <p class="sub" style="margin:8px 0 0">${frac > 0 && frac < 1 ? 'The thin mark shows where you’d be at an even pace for today. ' : ''}Unbudgeted spending: <b class="tnum">${esc(money(unbudgeted))}</b></p></div>
+      <p class="sub" style="margin:8px 0 0">Tap a budget to see its transactions. ${frac > 0 && frac < 1 ? 'The thin mark shows where you’d be at an even pace for today. ' : ''}Unbudgeted spending: <b class="tnum">${esc(money(unbudgeted))}</b></p></div>
     <div class="card">${rows.map(rowHtml).join('')}</div>` : `<div class="card"><h2>No budgets yet</h2><p class="note">Set a monthly amount for the categories you want to keep an eye on. A budget on a parent category (like Food) also covers its subcategories.</p></div>`}
     <button class="btn ${rows.length ? 'ghost' : ''}" id="bEdit">${rows.length ? 'Edit budgets' : 'Set up budgets'}</button>
     <p class="note" style="text-align:center">Budgets are stored encrypted in your Dropbox app folder, so they’re the same on any phone you use.</p>`;
   $('#bPrev').addEventListener('click', () => { S.budgetMonth = ymAdd(m, -1); renderBudgets(); });
   $('#bNext').addEventListener('click', () => { if (m < cm) { S.budgetMonth = ymAdd(m, 1); renderBudgets(); } });
   $('#bEdit').addEventListener('click', () => { S.editBudgets = true; renderBudgets(); });
+  $$('#v-budgets .bud.tap').forEach(b => b.addEventListener('click', () => {
+    const c = M.A[+b.dataset.c];
+    Object.assign(S.f, { cat: String(c.i), acct: '', type: '', q: '', min: '', max: '', status: '', period: 'custom', from: intToIso(m * 100 + 1), to: intToIso(m * 100 + daysIn(m)), limit: 150,
+      back: { view: 'budgets', label: 'Budgets', what: c.name + ' · ' + ymLabel(m, true) } });
+    show('txns');
+  }));
 }
 function renderBudgetEdit() {
   const M = S.M, el = $('#v-budgets'), b = budgets(), cm = ym(today());
@@ -679,6 +922,95 @@ function renderBudgetEdit() {
     const items = {}; $$('#v-budgets input[data-id]').forEach(i => { const v = parseAmt(i.value); if (v > 0) items[i.dataset.id] = Math.round(v * 100) / 100; });
     await saveBudgets({ v: 1, items }); S.editBudgets = false; renderBudgets(); toast('Budgets saved');
   });
+}
+
+/* ------------------------------------------------------------ Reminders */
+function remOccurrences() {
+  const R = (S.raw && S.raw.reminders) || [];
+  const out = [];
+  R.forEach((r, ri) => {
+    (r.overdue || []).forEach(d => out.push({ r, ri, d, over: true }));
+    (r.upcoming || []).forEach(d => out.push({ r, ri, d, over: false }));
+  });
+  return out.sort((a, b) => a.d - b.d);
+}
+function remInfo(r) {
+  const M = S.M, A = M.A;
+  if (r.kind !== 'txn') return { label: 'Note', sub: r.memo || '', amt: null };
+  const a = A[r.acct], sp = (r.sp || []).map(s => A[s[0]]).filter(Boolean);
+  let kind = r.amt < 0 ? 'Payment' : 'Deposit';
+  if (sp.length && sp.every(x => !x.isCat)) kind = 'Transfer';
+  const cat = sp.length === 1 ? (sp[0].isCat ? sp[0].label : (r.amt < 0 ? 'To ' : 'From ') + sp[0].name) : sp.length ? 'Split · ' + sp.length : '';
+  return { label: kind, sub: (a ? a.name : '?') + (cat ? ' · ' + cat : ''), amt: r.amt, cur: a && a.cur };
+}
+function remRowHtml(o) {
+  const dt = toDate(o.d), inf = remInfo(o.r);
+  return `<div class="rem" data-ri="${o.ri}" data-d="${o.d}"><div class="dt ${o.over ? 'over' : ''}"><small>${esc(dt.toLocaleDateString(undefined, { month: 'short' }))}</small><b>${dt.getDate()}</b></div>
+    <div class="main"><div class="p">${esc(o.r.desc || o.r.payee || '(reminder)')}</div><div class="c">${esc((o.over ? 'Overdue · ' : '') + inf.label + ' · ' + inf.sub)}</div></div>
+    ${inf.amt != null ? `<div class="amt tnum ${inf.amt > 0 ? 'pos' : ''}">${esc(money(inf.amt, inf.cur, { sign: inf.amt > 0 }))}</div>` : ''}</div>`;
+}
+function bindRemRows(root) { $$('.rem[data-ri]', root).forEach(e => e.addEventListener('click', () => remDetail(+e.dataset.ri))); }
+function renderReminders() {
+  const el = $('#v-reminders');
+  if (!S.raw.reminders) { el.innerHTML = `<div class="card"><h2>Reminders</h2><p class="note">Update the bridge script on your PC to version 1.1 to see your Moneydance reminders here.</p></div>`; return; }
+  if (!S.remView) S.remView = 'list';
+  if (!S.remRange) S.remRange = 30;
+  const occ = remOccurrences(), td = today();
+  const seg = `<div class="seg" style="grid-template-columns:1fr 1fr" id="remSeg"><button data-v="list" class="${S.remView === 'list' ? 'on' : ''}">List</button><button data-v="cal" class="${S.remView === 'cal' ? 'on' : ''}">Calendar</button></div>`;
+  let body = '';
+  if (S.remView === 'list') {
+    const over = occ.filter(o => o.over);
+    const lim = dInt(new Date(Date.now() + S.remRange * 864e5));
+    const up = occ.filter(o => !o.over && o.d <= lim);
+    const sum = l => l.reduce((x, o) => x + (o.r.kind === 'txn' ? o.r.amt * ((S.raw.currencies[(S.M.A[o.r.acct] || {}).cur] || {}).toBase || 1) : 0), 0);
+    body += over.length ? `<div class="card"><div class="card-h"><h2 style="color:var(--critical)">▲ Overdue · ${over.length}</h2><span class="tnum" style="font-weight:600">${esc(money(sum(over), null, { sign: sum(over) > 0 }))}</span></div><p class="sub">Not yet recorded in Moneydance</p>${over.map(remRowHtml).join('')}</div>` : `<div class="card"><h2>No overdue reminders</h2><p class="sub" style="margin:0">Everything due so far has been recorded in Moneydance.</p></div>`;
+    body += `<div class="card"><div class="card-h"><h2>Upcoming · ${up.length}</h2><span class="tnum" style="font-weight:600">${esc(money(sum(up), null, { sign: sum(up) > 0 }))}</span></div>
+      <div class="filters" style="margin:6px 0 4px">${[7, 30, 90, 180].map(n => `<button class="chip ${S.remRange === n ? 'on' : ''}" data-n="${n}">${n === 7 ? 'Next 7 days' : n === 180 ? '6 months' : 'Next ' + n + ' days'}</button>`).join('')}</div>
+      ${up.length ? up.map(remRowHtml).join('') : '<div class="empty" style="padding:14px">Nothing due in this period.</div>'}</div>`;
+  } else {
+    if (!S.calMonth) S.calMonth = ym(td);
+    const m = S.calMonth, first = toDate(m * 100 + 1), lead = (first.getDay() + 6) % 7, dim = daysIn(m);
+    const byDay = new Map(); occ.forEach(o => { if (ym(o.d) === m) { const l = byDay.get(o.d) || []; l.push(o); byDay.set(o.d, l); } });
+    const minM = occ.length ? ym(occ[0].d) : ym(td), maxM = occ.length ? ym(occ[occ.length - 1].d) : ym(td);
+    let cells = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(w => `<div class="wd">${w}</div>`).join('');
+    for (let i = 0; i < lead; i++) cells += '<div></div>';
+    for (let dd = 1; dd <= dim; dd++) {
+      const d = m * 100 + dd, l = byDay.get(d) || [];
+      const net = l.reduce((x, o) => x + (o.r.kind === 'txn' ? o.r.amt : 0), 0);
+      cells += `<div class="d ${d === td ? 'today' : ''} ${d === S.calSel ? 'sel' : ''}" data-d="${d}"><span class="n">${dd}</span><span class="dots">${l.slice(0, 4).map(o => `<i class="${o.over ? 'over' : ''}"></i>`).join('')}</span>${l.length ? `<span class="sum tnum">${esc(money(net, null, { compact: true }))}</span>` : ''}</div>`;
+    }
+    const selL = S.calSel && ym(S.calSel) === m ? (byDay.get(S.calSel) || []) : null;
+    const monthL = occ.filter(o => ym(o.d) === m);
+    body += `<div class="card"><div class="month-nav"><button class="icon-btn" id="calPrev" ${m <= minM ? 'disabled style="opacity:.3"' : ''} aria-label="Previous month">‹</button><b>${esc(ymLabel(m, true))}</b><button class="icon-btn" id="calNext" ${m >= maxM ? 'disabled style="opacity:.3"' : ''} aria-label="Next month">›</button></div>
+      <div class="cal">${cells}</div>
+      <div class="legend2"><span><i style="background:var(--critical)"></i>Overdue</span><span><i style="background:var(--s1)"></i>Upcoming</span><span>Tap a day for details</span></div></div>
+      <div class="card"><h2>${selL ? esc(dayLabel(S.calSel)) : 'All in ' + esc(ymLabel(m, true))}</h2>${(selL || monthL).length ? (selL || monthL).map(remRowHtml).join('') : '<div class="empty" style="padding:14px">No reminders.</div>'}</div>`;
+  }
+  el.innerHTML = seg + body + '<p class="note" style="text-align:center">Record or skip reminders in Moneydance on your PC.</p>';
+  $$('#remSeg button').forEach(b => b.addEventListener('click', () => { S.remView = b.dataset.v; renderReminders(); }));
+  $$('#v-reminders .chip[data-n]').forEach(b => b.addEventListener('click', () => { S.remRange = +b.dataset.n; renderReminders(); }));
+  $$('#v-reminders .cal .d[data-d]').forEach(c => c.addEventListener('click', () => { const d = +c.dataset.d; S.calSel = S.calSel === d ? null : d; renderReminders(); }));
+  const cp = $('#calPrev'), cn = $('#calNext');
+  if (cp) cp.addEventListener('click', () => { S.calMonth = ymAdd(S.calMonth, -1); S.calSel = null; renderReminders(); });
+  if (cn) cn.addEventListener('click', () => { S.calMonth = ymAdd(S.calMonth, 1); S.calSel = null; renderReminders(); });
+  bindRemRows(el);
+}
+function remDetail(ri) {
+  const r = S.raw.reminders[ri], M = S.M, A = M.A, inf = remInfo(r);
+  const dates = l => l.map(d => `<span class="tchip">${esc(toDate(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</span>`).join('');
+  openSheet(`<div class="hero-label">${esc(inf.label)} · ${esc(r.freq)}</div>
+    ${inf.amt != null ? `<div class="hero tnum ${inf.amt > 0 ? 'pos' : ''}" style="font-size:28px">${esc(money(inf.amt, inf.cur, { sign: inf.amt > 0 }))}</div>` : ''}
+    <div style="font-size:17px;font-weight:600;margin-bottom:8px">${esc(r.desc || r.payee || '(reminder)')}</div>
+    ${r.kind === 'txn' ? `<div class="kv"><span>Account</span><span>${esc(A[r.acct] ? A[r.acct].label : '?')}</span></div>
+      ${(r.sp || []).map(s => { const c = A[s[0]]; return `<div class="kv"><span>${esc(c ? (c.isCat ? c.label : 'Transfer · ' + c.label) : '?')}</span><span class="tnum">${esc(money(-s[1], c && c.cur))}</span></div>`; }).join('')}
+      ${r.payee && r.payee !== r.desc ? `<div class="kv"><span>Payee</span><span>${esc(r.payee)}</span></div>` : ''}` : ''}
+    ${r.tags && r.tags.length ? `<div class="kv"><span>Tags</span><span class="tagline">${r.tags.map(g => `<span class="tchip">${esc(g)}</span>`).join('')}</span></div>` : ''}
+    ${r.memo ? `<div class="kv"><span>Memo</span><span>${esc(r.memo)}</span></div>` : ''}
+    ${r.overdue && r.overdue.length ? `<div class="kv"><span style="color:var(--critical)">Overdue</span><span class="tagline" style="justify-content:flex-end">${dates(r.overdue)}</span></div>` : ''}
+    ${r.upcoming && r.upcoming.length ? `<div class="kv"><span>Next</span><span class="tagline" style="justify-content:flex-end">${dates(r.upcoming.slice(0, 6))}</span></div>` : ''}
+    ${r.auto != null && r.auto >= 0 ? `<div class="kv"><span>Auto-record</span><span>${r.auto === 0 ? 'on the due date' : r.auto + ' day(s) before'}</span></div>` : ''}
+    ${r.ack ? `<div class="kv"><span>Last recorded</span><span>${esc(dayLabel(r.ack))}</span></div>` : ''}
+    <p class="note">Record or skip this reminder in Moneydance on your PC; the phone shows the change after the next sync.</p>`);
 }
 
 /* ------------------------------------------------------------ Investments */
@@ -859,11 +1191,26 @@ function demoExport() {
   const bal = Object.assign({}, startBal);
   T.forEach(t => { bal[t[1]] = (bal[t[1]] || 0) + t[2]; t[7].forEach(s => { if (!CAT.has(acc[s[0]].type)) bal[s[0]] = (bal[s[0]] || 0) + s[1]; }); });
   acc.forEach((a, i) => { if (CAT.has(a.type)) return; const b = Math.round((bal[i] || 0) * 10000) / 10000; a.bal = b; a.balBase = a.type === 'SECURITY' ? Math.round(b * a.price * 100) / 100 : b; });
+  const tagPool = ['vacation', 'kids', 'business'];
+  T.forEach((t, i) => { if (t.length < 9) t.push(''); t.push('demo-t-' + i); if (i % 23 === 0) t.push([tagPool[i % 3]]); });
+  // reminders
+  const rem = [];
+  const mkRem = (desc, acctI, amt, sp, dom, freq, overdueN) => {
+    const over = [], up = [];
+    for (let k = -2; k <= 6; k++) { const m = ymAdd(ym(td), k), d = m * 100 + Math.min(dom, daysIn(m)); if (d <= td) over.push(d); else up.push(d); }
+    rem.push({ id: 'demo-r-' + rem.length, desc, memo: '', kind: 'txn', freq, ack: 0, acct: acctI, amt, payee: desc, tags: [], sp, overdue: overdueN ? over.slice(-overdueN) : [], upcoming: up, auto: -1, loan: false });
+  };
+  mkRem('Rent', cur, -850, [[rent, 850]], 1, 'monthly', 0);
+  mkRem('Energy bill', cur, -120, [[energy, 120]], Math.max(1, (td % 100) - 3), 'monthly', 1);
+  mkRem('Salary', cur, 2850, [[sal, -2850]], 10, 'monthly', 0);
+  mkRem('Car loan payment', cur, -250, [[loan, 215], [interest, 35]], 16, 'monthly', 0);
+  mkRem('Savings transfer', cur, -300, [[sav, 300]], 11, 'monthly', 0);
+  rem.push({ id: 'demo-r-note', desc: 'Renew car insurance', memo: 'Compare offers first', kind: 'note', freq: 'yearly', ack: 0, overdue: [], upcoming: [dInt(new Date(Date.now() + 40 * 864e5))] });
   const pid = 'demo-phone-1';
-  T.push([td - (td % 100 > 1 ? 1 : 0), cc, -23.4, 'Bakery', 'entered on phone', '', '', [[groc, 23.4]], pid]);
+  T.push([td - (td % 100 > 1 ? 1 : 0), cc, -23.4, 'Bakery', 'entered on phone', '', '', [[groc, 23.4]], pid, 'demo-t-phone', ['kids']]);
   return { v: 1, bridge: 'demo', generated: new Date(Date.now() - 25 * 60000).toISOString(), base: 'EUR',
     currencies: { EUR: { name: 'Euro', dp: 2, prefix: '€', suffix: '', toBase: 1 }, GEQ: { name: 'Global Equity ETF', dp: 4, toBase: 112.4 }, EBF: { name: 'Euro Bond Fund', dp: 4, toBase: 48.9 } },
-    accounts: acc, txns: T, check: { ok: 8, bad: 0, sign: 1 }, log: [{ id: pid, status: 'imported', at: new Date().toISOString() }] };
+    accounts: acc, txns: T, reminders: rem, fmt: 2, check: { ok: 8, bad: 0, sign: 1 }, log: [{ id: pid, status: 'imported', at: new Date().toISOString() }] };
 }
 function exitDemo() {
   // drop everything that only made sense for the demo data

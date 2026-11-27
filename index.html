@@ -41,6 +41,8 @@
   --good-text: #0ca30c; --accent: #3987e5;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.inp:disabled, .amount-in:disabled, .seg button:disabled { opacity: .45; }
 html, body { margin: 0; background: var(--page); color: var(--ink); font-family: var(--font); font-size: 16px; -webkit-tap-highlight-color: transparent; }
 body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -173,11 +175,68 @@ main { padding: 12px 14px 24px; max-width: 720px; margin: 0 auto; }
 .hold .s.r { text-align: right; }
 
 /* nav */
-nav.tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: var(--surface); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+nav.tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: var(--surface); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
 nav.tabs button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); padding: 4px 0; cursor: pointer; }
 nav.tabs button svg { width: 24px; height: 24px; }
 nav.tabs button.on { color: var(--accent); font-weight: 600; }
 nav.tabs .add-btn span.pl { width: 46px; height: 46px; border-radius: 23px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; margin-top: -18px; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+
+nav.tabs .ic { position: relative; display: inline-flex; }
+.navbadge { position: absolute; top: -4px; right: -9px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--critical); color: #fff; font-size: 10.5px; font-style: normal; font-weight: 700; line-height: 17px; text-align: center; }
+
+/* category picker + tags */
+.picker { position: relative; }
+.pick-wrap { position: relative; }
+.pick-wrap .inp { padding-right: 36px; }
+.pick-clear:disabled { display: none; }
+.pick-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; font-size: 20px; color: var(--muted); width: 32px; height: 32px; cursor: pointer; }
+.pick-list { display: none; position: absolute; left: 0; right: 0; z-index: 15; max-height: 290px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.16); margin-top: 4px; }
+.pick-list.open { display: block; }
+.pick-list .opt { padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 15px; }
+.pick-list .opt:last-child { border-bottom: 0; }
+.pick-list .opt small { display: block; color: var(--muted); font-size: 12px; }
+.pick-list .opt.sel, .pick-list .opt:active { background: var(--surface-2); }
+.pick-list .grp { padding: 6px 12px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); background: var(--surface-2); }
+.pick-list mark { background: none; color: var(--accent); font-weight: 650; }
+.tagbox { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 6px 8px; min-height: 44px; }
+.tagbox input { flex: 1; min-width: 90px; border: 0; outline: none; background: none; font-size: 16px; padding: 4px 2px; }
+.tchip { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border-radius: 999px; padding: 4px 6px 4px 10px; font-size: 13.5px; }
+.tchip button { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 3px; cursor: pointer; }
+.tagline { display: flex; flex-wrap: wrap; gap: 4px; }
+.tagline .tchip { padding: 2px 9px; font-size: 12px; }
+.editbar { display: flex; align-items: center; justify-content: space-between; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border-radius: 12px; padding: 6px 12px; margin-bottom: 10px; font-weight: 600; font-size: 14px; }
+.btn.danger { color: var(--critical); }
+.backbar { display: flex; align-items: center; gap: 6px; margin: -2px 0 8px; font-size: 14px; }
+.backbar .link { padding: 4px 0; }
+.bud.tap { cursor: pointer; }
+.bud.tap:active { background: var(--surface-2); }
+.card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+
+/* reminders + calendar */
+.rem { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.rem:last-child { border-bottom: 0; }
+.rem .dt { width: 46px; flex: none; text-align: center; border-radius: 10px; background: var(--surface-2); padding: 4px 0; line-height: 1.1; }
+.rem .dt b { display: block; font-size: 17px; }
+.rem .dt small { font-size: 11px; color: var(--ink-2); text-transform: uppercase; }
+.rem .dt.over { background: color-mix(in srgb, var(--critical) 14%, var(--surface)); }
+.rem .dt.over small, .rem .dt.over b { color: var(--critical); }
+.rem .main { flex: 1; min-width: 0; }
+.rem .p { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rem .c { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rem .amt { font-weight: 600; white-space: nowrap; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.cal .wd { text-align: center; font-size: 11px; color: var(--muted); padding: 2px 0 4px; text-transform: uppercase; }
+.cal .d { min-height: 50px; border-radius: 9px; padding: 4px 2px 3px; text-align: center; cursor: pointer; background: var(--surface); border: 1px solid transparent; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.cal .d.out { opacity: .35; }
+.cal .d.today { border-color: var(--accent); }
+.cal .d.sel { background: var(--surface-2); border-color: var(--ink-2); }
+.cal .d .n { font-size: 13.5px; }
+.cal .d .dots { display: flex; gap: 2px; flex-wrap: wrap; justify-content: center; max-width: 34px; }
+.cal .d .dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--s1); }
+.cal .d .dots i.over { background: var(--critical); }
+.cal .d .sum { font-size: 9.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; max-width: 100%; }
+.legend2 { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); margin-top: 8px; }
+.legend2 i { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 5px; vertical-align: 0; }
 
 /* sheet + toast */
 .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; display: none; }
@@ -188,7 +247,7 @@ nav.tabs .add-btn span.pl { width: 46px; height: 46px; border-radius: 23px; back
 .kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14.5px; }
 .kv span:first-child { color: var(--ink-2); }
 .kv span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
-.toast { position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--page); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 50; display: none; max-width: 90vw; text-align: center; }
+.toast { pointer-events: none; position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--page); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 50; display: none; max-width: 90vw; text-align: center; }
 .toast.show { display: block; }
 .note { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
 .note code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; font-size: 12.5px; overflow-wrap: anywhere; }
@@ -227,6 +286,7 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
   <section class="view" id="v-home"></section>
 
   <section class="view" id="v-txns">
+    <div class="backbar" id="txBack" hidden></div>
     <div class="search-wrap">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input class="search" id="q" type="search" placeholder="Search payee, memo, category, amount" autocomplete="off">
@@ -259,6 +319,7 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
   </section>
 
   <section class="view" id="v-add">
+    <div class="editbar" id="editBar" hidden><span id="editTitle">Editing transaction</span><button class="link" id="editCancel" type="button">Cancel</button></div>
     <div class="card">
       <div class="seg" id="addType">
         <button data-t="expense" class="on">Expense</button><button data-t="income">Income</button><button data-t="transfer">Transfer</button>
@@ -266,13 +327,19 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
       <form id="addForm" autocomplete="off">
         <input class="amount-in tnum" id="aAmount" type="text" inputmode="decimal" placeholder="0.00" aria-label="Amount">
         <div class="field"><span>Payee</span><input class="inp" id="aPayee" list="payeeList" placeholder="Who did you pay?"><datalist id="payeeList"></datalist></div>
-        <div class="field"><span id="aTargetLbl">Category</span><select class="inp" id="aTarget"></select></div>
+        <div class="field picker" id="aTargetPick"><span id="aTargetLbl">Category</span>
+          <div class="pick-wrap"><input class="inp" id="aTargetQ" placeholder="Type to search…" autocomplete="off" spellcheck="false"><button type="button" class="pick-clear" id="aTargetClear" aria-label="Clear">×</button></div>
+          <input type="hidden" id="aTarget"><div class="pick-list" id="aTargetList" role="listbox"></div></div>
         <div class="field"><span id="aAcctLbl">From account</span><select class="inp" id="aAcct"></select></div>
         <div class="row">
           <div class="field grow"><span>Date</span><input class="inp" id="aDate" type="date"></div>
         </div>
+        <div class="field"><span>Tags (optional)</span>
+          <div class="tagbox" id="aTagBox"><span id="aTagChips"></span><input id="aTagIn" list="tagList" placeholder="Add tag" autocomplete="off" spellcheck="false"></div><datalist id="tagList"></datalist></div>
         <div class="field"><span>Memo (optional)</span><input class="inp" id="aMemo"></div>
+        <p class="note" id="aEditNote" hidden></p>
         <button class="btn" type="submit" id="aSave">Save</button>
+        <button class="btn ghost danger" type="button" id="aDelete" hidden style="margin-top:8px">Delete transaction</button>
         <p class="note" id="aMsg" style="text-align:center;margin:8px 0 0"></p>
       </form>
     </div>
@@ -284,6 +351,7 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
   </section>
 
   <section class="view" id="v-budgets"></section>
+  <section class="view" id="v-reminders"></section>
   <section class="view" id="v-invest"></section>
   <section class="view" id="v-settings"></section>
 </main>
@@ -293,6 +361,7 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
   <button data-v="txns"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>Activity</button>
   <button data-v="add" class="add-btn" aria-label="Add transaction"><span class="pl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></button>
   <button data-v="budgets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.5 6"/></svg>Budgets</button>
+  <button data-v="reminders"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><i class="navbadge" id="remBadge" hidden></i></span>Reminders</button>
   <button data-v="invest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Invest</button>
 </nav>
 
