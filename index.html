@@ -99,7 +99,7 @@ main { padding: 12px 14px 24px; max-width: 720px; margin: 0 auto; }
 .group-h { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 12px 0 2px; display: flex; justify-content: space-between; }
 .acct { display: flex; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); cursor: pointer; gap: 8px; }
 .acct:last-child { border-bottom: 0; }
-.acct .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acct .n { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; }
 .acct .a { font-weight: 600; }
 .neg { color: var(--critical); }
 .pos { color: var(--good-text); }
@@ -175,8 +175,8 @@ main { padding: 12px 14px 24px; max-width: 720px; margin: 0 auto; }
 .hold .s.r { text-align: right; }
 
 /* nav */
-nav.tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: var(--surface); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
-nav.tabs button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); padding: 4px 0; cursor: pointer; }
+nav.tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: var(--surface); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(3, calc((100% - 68px) / 6)) 68px repeat(2, calc((100% - 68px) / 4)); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+nav.tabs button { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; min-width: 0; white-space: nowrap; color: var(--muted); padding: 4px 0; cursor: pointer; }
 nav.tabs button svg { width: 24px; height: 24px; }
 nav.tabs button.on { color: var(--accent); font-weight: 600; }
 nav.tabs .add-btn span.pl { width: 46px; height: 46px; border-radius: 23px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; margin-top: -18px; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
@@ -211,6 +211,23 @@ nav.tabs .ic { position: relative; display: inline-flex; }
 .bud.tap { cursor: pointer; }
 .bud.tap:active { background: var(--surface-2); }
 .card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+
+.crumbs { font-size: 13px; margin: 2px 0 2px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+.card-h select.chip { padding: 5px 10px; font-size: 13px; }
+.lbl-row { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 4px 2px; }
+.lbl-row > span { font-size: 12.5px; color: var(--ink-2); }
+.link.small { font-size: 13px; padding: 0; }
+.splitbox { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--surface-2); }
+.split-st { font-size: 13px; font-weight: 600; margin: 0 2px 8px; }
+.split-st.warn { color: var(--ink-2); }
+.split-st.ok { color: var(--good-text); }
+.srow { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; position: relative; }
+.srow .pick-wrap { position: relative; flex: 1; min-width: 0; }
+.srow .samt { width: 104px; flex: none; text-align: right; }
+.srow.auto .samt { color: var(--muted); font-style: italic; }
+.srm { border: 0; background: none; color: var(--muted); font-size: 20px; width: 30px; height: 36px; flex: none; cursor: pointer; }
+.pick-list .opt.create { color: var(--accent); font-weight: 600; }
+.pick-wrap { position: relative; }
 
 /* reminders + calendar */
 .rem { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
@@ -327,15 +344,22 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
       <form id="addForm" autocomplete="off">
         <input class="amount-in tnum" id="aAmount" type="text" inputmode="decimal" placeholder="0.00" aria-label="Amount">
         <div class="field"><span>Payee</span><input class="inp" id="aPayee" list="payeeList" placeholder="Who did you pay?"><datalist id="payeeList"></datalist></div>
-        <div class="field picker" id="aTargetPick"><span id="aTargetLbl">Category</span>
-          <div class="pick-wrap"><input class="inp" id="aTargetQ" placeholder="Type to search…" autocomplete="off" spellcheck="false"><button type="button" class="pick-clear" id="aTargetClear" aria-label="Clear">×</button></div>
-          <input type="hidden" id="aTarget"><div class="pick-list" id="aTargetList" role="listbox"></div></div>
+        <div class="field picker" id="aSingle"><div class="lbl-row"><span id="aTargetLbl">Category</span><button type="button" class="link small" id="aSplitBtn">Split into categories</button></div>
+          <div class="pick-wrap"><input class="inp" id="aTargetQ" placeholder="Type to search…" autocomplete="off" spellcheck="false"><button type="button" class="pick-clear" id="aTargetClear" aria-label="Clear">×</button>
+          <div class="pick-list" id="aTargetList" role="listbox"></div></div></div>
+        <div class="field splitbox" id="aSplitBox" hidden>
+          <div class="lbl-row"><span>Split into categories</span><button type="button" class="link small" id="aUnsplit">Don’t split</button></div>
+          <div class="split-st" id="aSplitStatus"></div>
+          <div id="aSplitRows"></div>
+          <button type="button" class="link" id="aAddSplit">+ Add another line</button>
+        </div>
         <div class="field"><span id="aAcctLbl">From account</span><select class="inp" id="aAcct"></select></div>
         <div class="row">
           <div class="field grow"><span>Date</span><input class="inp" id="aDate" type="date"></div>
         </div>
         <div class="field"><span>Tags (optional)</span>
-          <div class="tagbox" id="aTagBox"><span id="aTagChips"></span><input id="aTagIn" list="tagList" placeholder="Add tag" autocomplete="off" spellcheck="false"></div><datalist id="tagList"></datalist></div>
+          <div class="pick-wrap"><div class="tagbox" id="aTagBox"><span id="aTagChips"></span><input id="aTagIn" placeholder="Type to find or add a tag" autocomplete="off" spellcheck="false"></div>
+          <div class="pick-list" id="aTagList" role="listbox"></div></div></div>
         <div class="field"><span>Memo (optional)</span><input class="inp" id="aMemo"></div>
         <p class="note" id="aEditNote" hidden></p>
         <button class="btn" type="submit" id="aSave">Save</button>
@@ -359,8 +383,8 @@ details summary { cursor: pointer; font-size: 13px; color: var(--accent); font-w
 <nav class="tabs" id="tabs">
   <button data-v="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12 12 4l9 8"/><path d="M5 10v10h14V10"/></svg>Overview</button>
   <button data-v="txns"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>Activity</button>
-  <button data-v="add" class="add-btn" aria-label="Add transaction"><span class="pl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></button>
   <button data-v="budgets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.5 6"/></svg>Budgets</button>
+  <button data-v="add" class="add-btn" aria-label="Add transaction"><span class="pl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></button>
   <button data-v="reminders"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><i class="navbadge" id="remBadge" hidden></i></span>Reminders</button>
   <button data-v="invest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Invest</button>
 </nav>
